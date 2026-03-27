@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 智能证件照换底色</title>
+    <!-- 引入 Tailwind CSS (CDN) 实现极简美观的 UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Vue3 (CDN) 实现数据响应 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+        /* 抠图预览区的棋盘背景纹理，表示透明区域 */
+        .checkerboard {
+            background-image: linear-gradient(45deg, #ccc 25%, transparent 25%), 
+                              linear-gradient(-45deg, #ccc 25%, transparent 25%), 
+                              linear-gradient(45deg, transparent 75%, #ccc 75%), 
+                              linear-gradient(-45deg, transparent 75%, #ccc 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen flex items-center justify-center py-10">
+    <div id="app" class="container mx-auto px-4 max-w-4xl">
+        <header class="text-center mb-10">
+            <h1 class="text-4xl font-extrabold text-gray-800 mb-3 tracking-tight">✨ AI 智能证件照换底色</h1>
+            <p class="text-gray-500 font-medium">上传原片，一键为您完美抠图并自由更换背景颜色</p>
+        </header>
+
+        <div class="bg-white rounded-3xl shadow-2xl p-8 flex flex-col md:flex-row gap-10 border border-gray-100">
+            <!-- 左侧：操作和上传区 -->
+            <div class="flex-1 flex flex-col gap-6">
+                <!-- 拖拽上传区域 -->
+                <div 
+                    class="border-2 border-dashed border-blue-300 rounded-2xl p-8 text-center cursor-pointer hover:bg-blue-50 transition-all duration-300 ease-in-out group"
+                    @click="$refs.fileInput.click()"
+                    @dragover.prevent
+                    @drop.prevent="handleDrop"
+                >
+                    <input type="file" ref="fileInput" class="hidden" @change="handleFileChange" accept="image/jpeg, image/png, image/webp">
+                    
+                    <div v-if="!originalImage" class="flex flex-col items-center justify-center h-40">
+                        <svg class="w-16 h-16 text-blue-400 mb-4 group-hover:scale-110 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path>
+                        </svg>
+                        <p class="text-gray-700 font-semibold text-lg">点击选择 或 拖拽照片至此</p>
+                        <p class="text-gray-400 text-sm mt-2">支持 JPG, PNG (推荐使用正面清晰照)</p>
+                    </div>
+                    
+                    <!-- 缩略图预览 -->
+                    <div v-else class="relative w-full h-48 flex items-center justify-center">
+                        <img :src="originalImage" class="max-w-full max-h-full object-contain rounded-lg shadow-sm">
+                        <button @click.stop="clearImage" class="absolute -top-3 -right-3 bg-red-500 text-white rounded-full p-1.5 hover:bg-red-600 shadow-md transition-colors" title="重新上传">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 颜色选择区 -->
+                <div class="space-y-4" v-if="originalImage">
+                    <label class="block text-sm font-semibold text-gray-700">选择证件照标准底色：</label>
+                    <div class="flex flex-wrap gap-4 items-center">
+                        <button v-for="color in presetColors" :key="color.value" 
+                            class="w-12 h-12 rounded-full border-2 focus:outline-none shadow-sm transition-transform hover:scale-110"
+                            :class="selectedColor === color.value ? 'border-gray-800 scale-110 ring-2 ring-offset-2 ring-gray-400' : 'border-gray-200'"
+                            :style="{ backgroundColor: color.value }"
+                            :title="color.name"
+                            @click="selectedColor = color.value"
+                        ></button>
+                        
+                        <!-- 自定义颜色拾取器 -->
+                        <div class="relative w-12 h-12 rounded-full border-2 overflow-hidden border-gray-200 ml-2 shadow-sm" title="自定义颜色">
+                            <div class="absolute inset-0 flex items-center justify-center pointer-events-none text-xs font-bold bg-white/50">自定义</div>
+                            <input type="color" v-model="selectedColor" class="absolute -top-4 -left-4 w-24 h-24 cursor-pointer">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 动作按钮 -->
+                <button 
+                    @click="processImage" 
+                    :disabled="!originalImage || isProcessing"
+                    class="mt-auto w-full py-3.5 px-4 bg-blue-600 text-white rounded-xl font-bold text-lg hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-300 disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed transition-all flex justify-center items-center shadow-lg"
+                >
+                    <svg v-if="isProcessing" class="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    {{ isProcessing ? 'AI 正在智能处理中...' : '开始一键生成' }}
+                </button>
+            </div>
+
+            <!-- 右侧：结果展示区 -->
+            <div class="flex-1 flex flex-col">
+                <div class="flex-1 bg-gray-50 rounded-2xl border-2 border-gray-100 flex flex-col items-center justify-center p-6 min-h-[400px] relative overflow-hidden checkerboard shadow-inner">
+                    <!-- 占位符 -->
+                    <div v-if="!resultImage && !isProcessing" class="text-gray-400 text-center flex flex-col items-center bg-white/80 p-6 rounded-xl backdrop-blur-sm">
+                        <svg class="w-16 h-16 mx-auto mb-3 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                        </svg>
+                        <p class="font-medium">生成的标准证件照将显示在这里</p>
+                    </div>
+                    
+                    <!-- 结果图 -->
+                    <img v-if="resultImage" :src="resultImage" class="max-w-full max-h-full object-contain rounded z-10 shadow-2xl transition-opacity duration-500" :style="{ opacity: resultImage ? 1 : 0 }">
+                </div>
+
+                <!-- 下载按钮 -->
+                <div class="mt-6" v-if="resultImage">
+                    <a :href="resultImage" download="标准证件照_新底色.jpg" class="block w-full text-center py-3.5 px-4 bg-emerald-500 text-white rounded-xl font-bold text-lg hover:bg-emerald-600 focus:ring-4 focus:ring-emerald-300 transition-all shadow-lg">
+                        ⬇️ 免费下载无水印高清照片
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp } = Vue
+
+        createApp({
+            data() {
+                return {
+                    file: null,
+                    originalImage: null,
+                    resultImage: null,
+                    isProcessing: false,
+                    selectedColor: '#438EDB', // 默认经典证件蓝
+                    presetColors: [
+                        { name: '经典蓝底', value: '#438EDB' },
+                        { name: '经典红底', value: '#FF0000' },
+                        { name: '纯洁白底', value: '#FFFFFF' },
+                        { name: '高级灰底', value: '#808080' },
+                        { name: '渐变青蓝', value: '#00BFFF' }
+                    ]
+                }
+            },
+            methods: {
+                handleFileChange(event) {
+                    const file = event.target.files[0];
+                    this.loadFile(file);
+                },
+                handleDrop(event) {
+                    const file = event.dataTransfer.files[0];
+                    this.loadFile(file);
+                },
+                loadFile(file) {
+                    if (!file || !file.type.startsWith('image/')) {
+                        alert("请上传有效的图片文件 (JPG/PNG)。");
+                        return;
+                    }
+                    this.file = file;
+                    this.originalImage = URL.createObjectURL(file);
+                    this.resultImage = null; // 清除之前的结​​果
+                },
+                clearImage() {
+                    this.file = null;
+                    this.originalImage = null;
+                    this.resultImage = null;
+                    if (this.$refs.fileInput) {
+                        this.$refs.fileInput.value = '';
+                    }
+                },
+                async processImage() {
+                    if (!this.file) return;
+                    
+                    this.isProcessing = true;
+                    this.resultImage = null;
+
+                    const formData = new FormData();
+                    formData.append('file', this.file);
+                    formData.append('color', this.selectedColor);
+
+                    try {
+                        const response = await fetch('/api/process', {
+                            method: 'POST',
+                            body: formData
+                        });
+                        
+                        if (!response.ok) {
+                            throw new Error(`请求失败: ${response.status}`);
+                        }
+                        
+                        const data = await response.json();
+                        // 添加时间戳防止浏览器缓存同一 URL
+                        this.resultImage = data.url + "?t=" + new Date().getTime(); 
+                    } catch (error) {
+                        console.error('上传处理错误:', error);
+                        alert('处理图片时发生错误，请检查网络或稍后重试。');
+                    } finally {
+                        this.isProcessing = false;
+                    }
+                }
+            }
+        }).mount('#app')
+    </script>
+</body>
+</html>
